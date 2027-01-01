@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto'
-import {points,routes} from './src/map.js'
+import {points,routes,nextStop} from './src/map.js'
 import {dictionaries} from './src/locale.js'
 
 const err=error=>({ok:false,error})
@@ -9,6 +9,29 @@ const obj=x=>!!x&&typeof x==='object'&&!Array.isArray(x)
 const only=(data,allowed)=>obj(data)&&Object.keys(data).every(k=>allowed.includes(k))
 const num=n=>Number.isSafeInteger(n)&&n>=0
 const schema={open:['op'],read:['op'],point:['op','view','id','side'],guide:['op','view'],stop:['op','view'],fold:['op','view'],home:['op','view'],end:['op','view']}
+function validate(input){
+  const {op}=input
+  if(typeof op!=='string'||!Object.hasOwn(schema,op))
+    return {...err('arguments'),allowedOps:Object.keys(schema),[op===undefined?'missing':'invalid']:['op']}
+  const allowed=schema[op]
+  const missing=allowed.filter(k=>k!=='side'&&!Object.hasOwn(input,k))
+  const extra=Object.keys(input).filter(k=>!allowed.includes(k)).map(k=>schema.point.includes(k)?k:'other')
+  const invalid=[]
+  if('view' in input&&!ref(input.view)&&allowed.includes('view'))invalid.push('view')
+  if(op==='point'){
+    if('id' in input&&!points.has(input.id))invalid.push('id')
+    if('side' in input&&!['A','B'].includes(input.side))invalid.push('side')
+  }
+  if(missing.length||extra.length||invalid.length)
+    return {...err('arguments'),op,allowed:[...allowed],missing,extra:[...new Set(extra)],invalid}
+}
+function progress(p,here){
+  const next=nextStop(p)
+  let remainingSteps=0
+  for(let q=next;q;q=nextStop(points.get(q.id)))remainingSteps++
+  return {nextStop:next?.id??null,remainingSteps,atEnd:here==='point'&&!next,
+    endpoint:p.key==='colorado'?'coverageEdge':'Pacific'}
+}
 const actions={
   user:['press','drag','point','pan','zoom','home','stop','guide'],
   model:['point','guide','home','stop'],
@@ -34,15 +57,21 @@ function project(req,r){
   if(req.op==='point'&&(id!==req.id||side!==req.side||playing||here!=='point'))return null
   if(req.op==='guide'&&!playing||req.op==='stop'&&playing)return null
   const p=points.get(id),list=routes.get(p.key)
+  const routeProgress=progress(p,here)
+  if(playing&&(here!=='point'||!routeProgress.nextStop))return null
+  if(['guide','stop'].includes(req.op)&&req.side!==side)return null
   const {gesture,version}=r
   const lastManual=fact(r.lastManual,version,true),lastAction=fact(r.lastAction,version)
   if(![null,'press','drag'].includes(gesture)||gesture&&playing||
     r.lastManual!==null&&!lastManual||r.lastAction!==null&&!lastAction)return null
+  if(req.op!=='read'&&(lastAction?.source!=='model'||lastAction.action!==req.op||lastAction.version!==version))return null
+  if(lastAction?.action==='complete'&&!routeProgress.atEnd)return null
+  if(playing&&!['guide','advance'].includes(lastAction?.action))return null
   if(lastManual&&(!lastAction||lastManual.version>lastAction.version))return null
   if(lastAction?.source==='user'&&lastAction.action!=='guide'){
     if(lastManual?.version!==lastAction.version||lastManual.action!==lastAction.action)return null
   }else if(lastManual&&lastManual.version===lastAction.version)return null
-  return {ok:true,version,gesture,lastManual,lastAction,side,id,previous,here,metersPerPixel:scale,playing,width,height,
+  return {ok:true,version,gesture,lastManual,lastAction,side,id,previous,here,metersPerPixel:scale,playing,routeProgress,width,height,
     selectionOffsetPx:[x,y],visible,hasRiver,selectionEvidence:{
       route:p.key,segment:p.segment,upstream:list[p.i-1]?.id??null,downstream:list[p.i+1]?.id??null,
       source:p.key==='colorado'?'Natural Earth 10m Colorado 163River part 2 / NPS':'USGS NHDPlus HR orick-2026-12-31',
@@ -131,7 +160,9 @@ export class AtlasChannel {
     if(this.clock()>=j.until){j.finish(unknown());return {ok:false}}
     const r=msg.result
     if(r?.ok!==true){
-      j.finish(r?.reason==='busy'?err('busy'):r?.reason==='private'?err('private'):r?.reason==='stale'?again():unknown())
+      const reasons=['busy','private','stale']
+      if(j.command.op==='guide')reasons.push('noPoint','routeEnd')
+      j.finish(reasons.includes(r?.reason)?err(r.reason):unknown())
       return {ok:true}
     }
     const summary=project(j.command,r)
@@ -152,7 +183,7 @@ export class AtlasChannel {
     const t=Object.hasOwn(dictionaries,lang)?dictionaries[lang]:dictionaries.en
     const r=await this.run(session,args,signal)
     if(!r.ok)return {...r,message:t[r.error]}
-    if(r.selectionEvidence)r.limit=r.selectionEvidence.outlet?t.mouth:t.inferred+' / P115 '+t.edge
+    if(r.selectionEvidence)r.limit=r.selectionEvidence.outlet?t.destination+' '+t.mouth:t.inferred+' / P115 '+t.edge
     return r
   }
   async run(session,args,signal){
@@ -160,17 +191,17 @@ export class AtlasChannel {
     const b=this.sessions.get(session)
     if(!b)return gone()
     if(!b.shared&&args?.op!=='open')return err('private')
-    if(b.job||signal?.aborted)return unknown()
-    if(!obj(args))return again()
+    if(signal?.aborted)return unknown()
+    if(b.job)return err('pending')
     // Hosts may supply explicitly undefined optional fields.
-    const input=Object.fromEntries(Object.entries(args).filter(([,v])=>v!==undefined))
+    const input=Object.fromEntries(Object.entries(obj(args)?args:{}).filter(([,v])=>v!==undefined))
+    const problem=validate(input)
+    if(problem)return problem
     const {op}=input
-    if(typeof op!=='string'||!Object.hasOwn(schema,op)||!only(input,schema[op]))return again()
     let command={op,grant:b.grant}
     if(op!=='read'&&op!=='open'){
       const previous=b.current
       if(!previous||input.view!==previous.view)return again()
-      if(op==='point'&&(!points.has(input.id)||!['A','B'].includes(input.side??previous.side)))return again()
       const {view,...stamp}=previous
       command={...stamp,op,...(op==='point'?{id:input.id,side:input.side??stamp.side}:{})}
     }

@@ -1,4 +1,9 @@
 const rows={
+ arguments:'操作参数有误，请核对字段|Check the fields for this operation.|操作の引数を確認してください|Revisa los campos de la operación.|Vérifiez les champs de cette opération.|Felder für diesen Vorgang prüfen.|Проверьте поля операции.|Verifique os campos da operação.',
+ pending:'上一项操作尚未完成|Another operation is pending.|別の操作を処理中です|Otra operación está en curso.|Une opération est en cours.|Ein Vorgang läuft noch.|Другая операция ещё выполняется.|Outra operação está em andamento.',
+ noPoint:'当前焦点没有明确选点|No active point on the focused map.|現在の地図で地点が未選択です|No hay un punto activo en el mapa enfocado.|Aucun point actif sur la carte sélectionnée.|Kein aktiver Punkt auf der aktuellen Karte.|На текущей карте нет активной точки.|Não há ponto ativo no mapa em foco.',
+ routeEnd:'选点已在路线末站|The final route stop is already selected.|すでに終点が選択されています|Ya está seleccionada la última parada.|Le dernier arrêt est déjà sélectionné.|Der letzte Halt ist bereits ausgewählt.|Уже выбрана конечная точка маршрута.|A última parada já está selecionada.',
+ destination:'路线终点|Route destination|経路の終点|Destino de la ruta|Destination du parcours|Routenziel|Конец маршрута|Destino da rota',
  title:'一起看世界|Explore Together|一緒に世界を見る|Explorar el mundo juntos|Explorer le monde ensemble|Gemeinsam die Welt erkunden|Смотрим мир вместе|Explorar o mundo juntos',
  intro:'沿河看下游，等比例比较河湾|Follow rivers and compare bends at the same scale|川を下り、同じ縮尺で蛇行を比較|Sigue el río y compara curvas a la misma escala|Suivez le cours des rivières et comparez les méandres à la même échelle|Flüssen folgen und Bögen im selben Maßstab vergleichen|Изучайте реки и сравнивайте излучины в одном масштабе|Siga os rios e compare curvas na mesma escala',
  share:'允许本会话的 AI 查看并移动地图|Let AI in this chat read and move the map|この会話の AI に地図の閲覧と操作を許可|Permitir que la IA de este chat vea y mueva el mapa|Autoriser l’IA de cette discussion à lire et déplacer la carte|KI dieses Chats darf die Karte lesen und bewegen|Разрешить ИИ этого чата видеть и двигать карту|Permitir que a IA desta conversa veja e mova o mapa',
@@ -28,5 +33,6 @@ const rows={
  tool:'打开地图，授权后读图，用最新 view 定位、带路或停止|Open the map, read after consent, then use the latest view to select, guide or stop|地図を開き、許可後に読み取り、最新の view で選択・案内・停止|Abre el mapa, lee con permiso y usa el último view para elegir, guiar o parar|Ouvrez la carte, lisez après accord et utilisez le dernier view pour choisir, guider ou arrêter|Karte öffnen, nach Freigabe lesen und mit dem letzten view auswählen, führen oder stoppen|Откройте карту, прочитайте с разрешения и используйте последний view для выбора, маршрута или остановки|Abra o mapa, leia com permissão e use o último view para selecionar, guiar ou parar'
 }
 export const languages=['zh','en','ja','es','fr','de','ru','pt']
+const fields=' · open(op), read(op), point(op,view,id[,side]), guide(op,view), stop(op,view), home(op,view), fold(op,view), end(op,view).'
 export const dictionaries=Object.fromEntries(languages.map((lang,i)=>[lang,Object.fromEntries(
-  Object.entries(rows).map(([key,row])=>[key,row.split('|')[i]]))]))
+  Object.entries(rows).map(([key,row])=>[key,row.split('|')[i]+(key==='tool'?fields:'')]))]))

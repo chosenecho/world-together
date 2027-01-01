@@ -89,6 +89,68 @@ async function harness(){
   }
   return {channel,send,execute,run,share,m}
 }
+test('L2 operation fields reject extras without consuming view or moving either map',async()=>{
+  const {share,execute,run,m,send}=await harness()
+  assert.equal((await execute({op:'guide',side:'A'})).error,'private')
+  await share()
+  const {view}=await run({op:'read'})
+  const before=structuredClone(m.state),version=m.version
+  for(const op of ['guide','stop','fold','home','end']){
+    const result=await execute({op,view,id:'private-value',side:'B','private-key':true})
+    assert.equal(result.error,'arguments')
+    assert.deepEqual(result.allowed,['op','view'])
+    assert.deepEqual(result.extra,['id','side','other'])
+    assert(!JSON.stringify(result).includes('private-'))
+  }
+  for(const op of ['open','read'])assert.deepEqual((await execute({op,view})).extra,['view'])
+  assert.deepEqual((await execute({op:'point'})).missing,['view','id'])
+  assert.deepEqual((await execute({op:'point',view,id:'unknown',side:null})).invalid,['id','side'])
+  assert.deepEqual((await execute({op:'guide'})).missing,['view'])
+  assert.deepEqual((await execute({op:'stop',view:null})).invalid,['view'])
+  assert.deepEqual((await execute({op:'bad'})).invalid,['op'])
+  assert.deepEqual(m.state,before)
+  assert.equal(m.version,version)
+  const guide=await run({op:'guide',view,id:undefined,side:undefined})
+  assert(guide.playing)
+  assert.equal((await execute({op:'stop',view})).error,'stale')
+  assert.deepEqual((await execute({op:'stop',view:guide.view,side:'A'})).extra,['side'])
+  assert(m.state.playing)
+  assert.equal((await run({op:'stop',view:guide.view})).playing,false)
+  const pending=execute({op:'read'})
+  assert.equal((await execute({op:'read'})).error,'pending')
+  await send('leave')
+  assert.equal((await pending).error,'unknown')
+})
+test('L2 left guide distinguishes destination, automatic arrival and coverage edge',async()=>{
+  const {share,run,m}=await harness()
+  await share()
+  m.select('B','skunk')
+  const right=structuredClone(m.state.views.B)
+  const point=await run({op:'point',side:'A',id:'redwood',view:(await run({op:'read'})).view})
+  let receipt=await run({op:'guide',view:point.view})
+  for(const [remainingSteps,nextStop] of [[3,'redwood-45'],[2,'redwood-53'],[1,'redwood-60'],[0,null]]){
+    assert.equal(receipt.side,'A')
+    assert(!JSON.stringify(receipt).includes('skunk'))
+    assert.deepEqual(receipt.routeProgress,{remainingSteps,nextStop,endpoint:'Pacific',atEnd:!remainingSteps})
+    assert.equal(receipt.playing,!!remainingSteps)
+    assert.deepEqual(m.state.views.B,right)
+    if(nextStop){
+      assert(m.advance(m.token))
+      receipt=await run({op:'read'})
+      assert.equal(receipt.id,nextStop)
+    }
+  }
+  assert.equal(receipt.lastAction.action,'complete')
+  assert.equal((await run({op:'guide',view:receipt.view})).error,'routeEnd')
+  m.pan('A',30,0)
+  const center=await run({op:'read'})
+  assert.equal(center.routeProgress.atEnd,false)
+  assert.equal((await run({op:'guide',view:center.view})).error,'noPoint')
+  const edge=await run({op:'point',view:(await run({op:'read'})).view,id:'P115'})
+  assert.deepEqual(edge.routeProgress,{remainingSteps:0,nextStop:null,endpoint:'coverageEdge',atEnd:true})
+  assert.equal(edge.lastAction.action,'point')
+  assert.deepEqual(m.state.views.B,right)
+})
 test('L2 open without consent never grants access',async()=>{
   const {run,execute}=await harness()
   assert.deepEqual(await run({op:'open'}),{ok:true,opened:true})
@@ -244,9 +306,31 @@ test('W02 user stop before first tick differs from automatic completion and mode
   assert.equal(m.summary().lastAction,null)
 })
 test('W02 channel rejects unbounded or misattributed manual facts',async()=>{
-  const {m,share,send,execute}=await harness()
+  const {m,share,send,execute,run}=await harness()
   await share()
+  // Selecting the mouth directly must never be reported as a completed journey.
+  for(const [source,action,offset] of [['auto','complete',0],['model','point',-1],['model','home',0]]){
+    const {view}=await run({op:'read'})
+    const pending=execute({op:'point',side:'A',id:'redwood-60',view})
+    const {ticket}=await send('poll')
+    await send('take',{ticket})
+    const {command}=await send('dispatch',{ticket})
+    const stage=m.stage(command)
+    assert(stage)
+    const lastAction={source,action,version:m.version+offset}
+    await send('answer',{ticket,result:{ok:true,grant:1,instance:m.instance,version:m.version,...m.summary(),lastAction}})
+    assert.equal((await pending).error,'unknown')
+    assert(stage.revert())
+  }
   const lastManual={source:'user',action:'stop',version:m.version}
+  for(const bad of [{lastAction:{source:'auto',action:'complete',version:m.version}},
+    {playing:true},{playing:true,id:'P115',lastAction:{source:'model',action:'guide',version:m.version}}]){
+    const pending=execute({op:'read'})
+    const {ticket}=await send('poll')
+    await send('take',{ticket});await send('dispatch',{ticket})
+    await send('answer',{ticket,result:{ok:true,grant:1,instance:m.instance,version:m.version,...m.summary(),...bad}})
+    assert.equal((await pending).error,'unknown')
+  }
   for(const lastAction of [null,{...lastManual,action:'drag'},...[m.version,m.version-1].map(version=>({source:'auto',action:'complete',version}))]){
     const pending=execute({op:'read'})
     const {ticket}=await send('poll')

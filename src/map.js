@@ -131,7 +131,10 @@ export function createMap(){
       return true
     },
     rejection(cmd){
-      return gesture&&cmd.instance===instance&&cmd.version===version?'busy':'stale'
+      if(cmd.instance!==instance||cmd.version!==version)return 'stale'
+      if(gesture)return 'busy'
+      if(cmd.op==='guide')return state.views[state.focus].here==='point'?'routeEnd':'noPoint'
+      return 'stale'
     },
     stage(cmd){
       const sameGuide=cmd.op==='stop'&&state.playing&&Number.isSafeInteger(cmd.version)&&

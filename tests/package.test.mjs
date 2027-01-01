@@ -24,11 +24,13 @@ test('L0 locale keys, metadata, tool and fallback',()=>{
     for(const s of Object.values(d))assert(s?.trim()&&!/[{}]/.test(s))
     assert.deepEqual(file.meta,{title:d.title,description:d.intro})
     assert.equal(file.world_view.description,d.tool)
+    for(const signature of ['open(op)','read(op)','point(op,view,id[,side])','guide(op,view)','stop(op,view)','home(op,view)','fold(op,view)','end(op,view)'])
+      assert(d.tool.includes(signature))
   }
 })
 test('L0 release identity, workflow and documentation',()=>{
   assert.equal(pkg.name,'dsh-world-together')
-  assert.equal(pkg.version,'0.1.1')
+  assert.equal(pkg.version,'0.1.2')
   assert.equal(pkg.engines.dsh,'0.4.0-rc.2')
   assert.equal(pkg.repository,'https://github.com/ChosenEcho/world-together')
   assert.equal(pkg.icon,'./icons/icon.png')

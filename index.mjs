@@ -17,10 +17,12 @@ export default class WorldTogether extends TypertRemoteService {
     const channel=this.channel
     const tool=defineTool({
       name:'world_view',host:'independent',
-      description:dictionaries.en.tool+'. open shows the sidebar. read returns the focused map only. point selects id (redwood, prairie, skunk, P015–P115) on side A or B. US 101 has three crossings, ask which if unclear. guide follows the selected river. gesture is press/drag while held. Wait for release and read again on busy. Compare lastManual and lastAction versions with version. Never infer why movement stopped. After manual takeover wait for explicit permission to resume. home resets both maps. fold hides, end clears. Use the latest view on all except open/read. Never infer present water flow.',
+      description:dictionaries.en.tool+' open shows sidebar only. read returns focus only. Use latest single-use view. point selects Orick redwood (bridge), prairie, skunk, Colorado P015–P115 or returned point id. US 101 has three crossings, ask if unclear. guide starts automatic steps on focused selection only. stop halts in place. Read progress without restarting. routeProgress.endpoint is the destination, atEnd confirms selection there. Only lastAction auto/complete indicates automatic completion. Never infer live flow or why movement stopped. Compare lastManual and lastAction versions with version. On press/drag wait for release and read again. Resume after takeover only with explicit permission. home restores both maps, fold hides, end clears.',
       parameters:{
         op:{type:'string',required:true,enum:['open','read','point','guide','stop','home','fold','end']},
-        id:{type:'string'},side:{type:'string',enum:['A','B']},view:{type:'string'}
+        id:{type:'string',description:'Required for point only.'},
+        side:{type:'string',enum:['A','B'],description:'Optional for point only. A left, B right. Defaults to focus.'},
+        view:{type:'string',description:'Latest single-use view, required except open/read where forbidden.'}
       },
       output:{schema:{type:'string'},render:(_,t)=>[{type:'text',text:t}]},
       execute:async(args,exec)=>JSON.stringify(await channel.execute(exec.agent?.session?.id,args,exec.signal))

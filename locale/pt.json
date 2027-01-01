@@ -5,6 +5,6 @@
   },
   "world_view": {
     "title": "Explorar o mundo juntos",
-    "description": "Abra o mapa, leia com permissão e use o último view para selecionar, guiar ou parar"
+    "description": "Abra o mapa, leia com permissão e use o último view para selecionar, guiar ou parar · open(op), read(op), point(op,view,id[,side]), guide(op,view), stop(op,view), home(op,view), fold(op,view), end(op,view)."
   }
 }

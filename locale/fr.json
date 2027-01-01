@@ -5,6 +5,6 @@
   },
   "world_view": {
     "title": "Explorer le monde ensemble",
-    "description": "Ouvrez la carte, lisez après accord et utilisez le dernier view pour choisir, guider ou arrêter"
+    "description": "Ouvrez la carte, lisez après accord et utilisez le dernier view pour choisir, guider ou arrêter · open(op), read(op), point(op,view,id[,side]), guide(op,view), stop(op,view), home(op,view), fold(op,view), end(op,view)."
   }
 }

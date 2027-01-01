@@ -5,6 +5,6 @@
   },
   "world_view": {
     "title": "一緒に世界を見る",
-    "description": "地図を開き、許可後に読み取り、最新の view で選択・案内・停止"
+    "description": "地図を開き、許可後に読み取り、最新の view で選択・案内・停止 · open(op), read(op), point(op,view,id[,side]), guide(op,view), stop(op,view), home(op,view), fold(op,view), end(op,view)."
   }
 }

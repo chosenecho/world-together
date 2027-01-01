@@ -69,6 +69,8 @@
       "W05 outside coverage retains original point and returns",
       "W03 guide terminates at the correct end of each route",
       "W06 stale writes and rollback cannot overwrite a new exploration",
+      "L2 operation fields reject extras without consuming view or moving either map",
+      "L2 left guide distinguishes destination, automatic arrival and coverage edge",
       "L2 open without consent never grants access",
       "L2 read, move B, share only current evidence, reject stale and cross-session writes",
       "L2 revoke pending move, reject late acknowledgement and old owner",

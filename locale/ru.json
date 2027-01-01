@@ -5,6 +5,6 @@
   },
   "world_view": {
     "title": "Смотрим мир вместе",
-    "description": "Откройте карту, прочитайте с разрешения и используйте последний view для выбора, маршрута или остановки"
+    "description": "Откройте карту, прочитайте с разрешения и используйте последний view для выбора, маршрута или остановки · open(op), read(op), point(op,view,id[,side]), guide(op,view), stop(op,view), home(op,view), fold(op,view), end(op,view)."
   }
 }
