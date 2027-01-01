@@ -28,7 +28,7 @@ test('L0 locale keys, metadata, tool and fallback',()=>{
 })
 test('L0 release identity, workflow and documentation',()=>{
   assert.equal(pkg.name,'dsh-world-together')
-  assert.equal(pkg.version,'0.1.0')
+  assert.equal(pkg.version,'0.1.1')
   assert.equal(pkg.engines.dsh,'0.4.0-rc.2')
   assert.equal(pkg.repository,'https://github.com/ChosenEcho/world-together')
   assert.equal(pkg.icon,'./icons/icon.png')

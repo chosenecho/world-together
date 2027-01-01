@@ -25,18 +25,28 @@ export function start(require){
           }
           return false
         },
-        permission(shared){
-          c.grant++;c.shared=shared&&c.online&&c.visible();map.stop()
+        permission(shared,ticket){
+          c.grant++;c.shared=shared&&c.online&&c.visible();map.resetSharing()
           c.error='';c.render()
           if(c.online&&active?.c===c){
             const link=active
-            void link.tell('permission',{grant:c.grant,shared:c.shared}).catch(()=>link.lost())
+            const grant=c.grant
+            void link.tell('permission',{grant,shared:c.shared,ticket}).catch(()=>{
+              if(c.grant===grant)link.lost()
+            })
           }
         },
-        hide(){
-          c.permission(false)
+        deactivate(ticket){
+          for(const p of c.panels)p.cancel()
+          c.permission(false,ticket)
+        },
+        hide(ticket){
           const tab=bar.active()
-          if(tab?.kind===kind)bar.hide(tab.id)
+          c.deactivate(ticket)
+          if(tab?.kind!==kind)return false
+          const expanded=bar.isExpanded?.()
+          bar.hide(tab.id)
+          return bar.active()?.id!==tab.id||!c.visible()||(expanded===true&&!bar.isExpanded())
         },
         play(){
           const token=map.token
@@ -60,7 +70,9 @@ export function start(require){
         const p={...mountPanel(host,c),host}
         c.panels.add(p)
         sync()
-        const changed=()=>{if((c.shared||c.map.state.playing)&&!c.visible())c.permission(false)}
+        const changed=()=>{
+          if((c.shared||c.map.state.playing||c.map.gesture)&&!c.visible())c.deactivate()
+        }
         const attrs=new MutationObserver(changed),size=new ResizeObserver(changed)
         for(let n=host;n;n=n.parentElement)attrs.observe(n,{attributes:true,attributeFilter:['hidden','style','class','inert','aria-hidden']})
         size.observe(host)
@@ -82,12 +94,15 @@ export function start(require){
       if(!active)return
       const {c,tell}=active
       active=null
-      c.online=false;c.permission(false)
+      c.online=false;c.deactivate()
       void tell('leave').catch(()=>{})
     }
     function sync(){
       clearTimeout(retry)
       const session=bar.mounted.getSnapshot()
+      for(const c of sessions.values()){
+        if(c.map.gesture&&(document.hidden||session!==c.session))c.deactivate()
+      }
       if(disposed||document.hidden||!api||!session||connection.getSnapshot()!=='connected'){detach();return}
       if(active?.c.session===session)return
       detach()
@@ -136,9 +151,20 @@ export function start(require){
           }else if(c.shared&&cmd.grant===c.grant&&c.visible()){
             c.render()
             stage=map.stage(cmd)
-            if(stage){
+            if(!stage)result.reason=map.rejection(cmd)
+            else if(cmd.op==='fold'||cmd.op==='end'){
+              // Commit locally before yielding. A late answer must never repeat or undo this action.
+              stage=null
+              let done
+              if(cmd.op==='fold')done=c.hide(ticket)
+              else{
+                c.permission(false,ticket)
+                done=map.instance!==cmd.instance
+              }
+              result={ok:done,instance:cmd.instance,version:map.version,grant:cmd.grant,revoked:c.grant}
+            }else{
               c.render()
-              result={ok:true,instance:cmd.op==='end'?cmd.instance:map.instance,version:map.version,grant:c.grant,...map.summary()}
+              result={ok:true,instance:map.instance,version:map.version,grant:c.grant,...map.summary()}
             }
           }
           if(!current())return
@@ -149,8 +175,6 @@ export function start(require){
           }else if(stage.owner===map.token){
             c.error=''
             if(cmd.op==='guide')c.play()
-            if(cmd.op==='fold')c.hide()
-            if(cmd.op==='end')c.permission(false)
             c.render()
           }
         }
@@ -162,11 +186,15 @@ export function start(require){
     ctx.effect(()=>ctx.locale.subscribe(()=>{for(const c of sessions.values())c.render()}))
     ctx.effect(()=>{
       document.addEventListener('visibilitychange',sync)
-      window.addEventListener('pagehide',detach)
+      const hidePage=()=>{
+        detach()
+        for(const c of sessions.values())if(c.map.gesture)c.deactivate()
+      }
+      window.addEventListener('pagehide',hidePage)
       window.addEventListener('pageshow',sync)
       return ()=>{
         document.removeEventListener('visibilitychange',sync)
-        window.removeEventListener('pagehide',detach)
+        window.removeEventListener('pagehide',hidePage)
         window.removeEventListener('pageshow',sync)
       }
     })

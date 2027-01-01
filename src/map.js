@@ -44,17 +44,38 @@ function makeView(id){return {id,previous:null,center:points.get(id).xy,here:'po
 export function createMap(){
   const initial=()=>({focus:'A',scale:25,playing:false,views:{A:makeView(places[0]),B:makeView('P109')}})
   let origin,guideVersion, state=initial(),version=0,token=0,instance=crypto.randomUUID(),sizes={}
-  function stop(){token++;version++;state.playing=false}
-  function select(side,id){
+  let gesture=null,lastManual=null,lastAction=null
+  function record(action,source='user'){
+    lastAction={action,source,version}
+    if(source==='user'&&action!=='guide')lastManual=lastAction
+  }
+  function interrupt(){token++;version++;state.playing=false}
+  function resetSharing(){
+    interrupt()
+    lastManual=lastAction=null
+  }
+  function finish(handle,id){
+    if(!gesture||gesture!==handle)return false
+    gesture=null
+    if(id&&!handle.changed)return select(handle.side,id)
+    version++
+    return true
+  }
+  function stop(){interrupt();record('stop')}
+  function select(side,id,source){
     if(!points.has(id)||!['A','B'].includes(side))return false
-    stop()
+    if(gesture)gesture.changed=true
+    interrupt();record('point',source)
     const old=state.views[side]
     state.views[side]={...makeView(id),previous:id===old.id?old.previous:old.id}
     state.focus=side
     return true
   }
-  function pan(side,x,y){
-    stop();state.focus=side
+  function pan(side,x,y,handle){
+    if(handle&&handle!==gesture)return
+    if(handle)gesture.kind='drag'
+    else if(gesture)gesture.changed=true
+    interrupt();record(handle?'drag':'pan');state.focus=side
     const v=state.views[side],p=points.get(v.id)
     const [lon,lat]=shift(v.center,x,y,state.scale)
     v.center=[Math.max(p.xy[0]-2,Math.min(p.xy[0]+2,lon)),Math.max(p.xy[1]-2,Math.min(p.xy[1]+2,lat))]
@@ -65,49 +86,65 @@ export function createMap(){
     const [width,height]=sizes[side]??[0,0]
     const [x,y]=project(p.xy,v.center,state.scale)
     const xy=list.map(q=>{const [a,b]=project(q.xy,v.center,state.scale);return [a+width/2,b+height/2]})
-    return {side,id:v.id,previous:v.previous,here:v.here,scale:state.scale,playing:state.playing,
+    return {gesture:gesture?.kind??null,lastManual,lastAction,side,id:v.id,previous:v.previous,here:v.here,scale:state.scale,playing:state.playing,
       width,height,x:Math.round(x),y:Math.round(y),visible:Math.abs(x)<=width/2&&Math.abs(y)<=height/2,
       hasRiver:xy.some((q,i)=>i&&intersects(xy[i-1],q,width,height))}
   }
-  function act({op,id,side=state.focus}){
-    if(op==='point')return select(side,id)
+  function act({op,id,side=state.focus},source='user'){
+    if(op==='read')return true
+    if(gesture&&(op==='guide'||source==='model'&&op!=='stop'))return false
+    if(op==='point')return select(side,id,source)
     if(op==='guide'){
       const v=state.views[state.focus]
       if(v.here!=='point'||!nextStop(points.get(v.id)))return false
-      stop()
+      interrupt()
       origin??=structuredClone(state)
       guideVersion=version
       state.playing=true
-    }else if(op==='home'){stop();state=origin?structuredClone(origin):initial()}
-    else if(op==='end'){stop();origin=undefined;state=initial();instance=crypto.randomUUID()}
-    else if(op==='stop'||op==='fold')stop()
-    else if(op!=='read')return false
+    }else if(op==='home'){interrupt();state=origin?structuredClone(origin):initial()}
+    else if(op==='end'){resetSharing();origin=undefined;state=initial();instance=crypto.randomUUID()}
+    else if(op==='stop'||op==='fold')interrupt()
+    else return false
+    if(op==='end'||op==='fold')gesture=null
+    if(gesture&&op==='home')gesture.changed=true
+    if(op!=='end')record(op,source)
     return true
   }
   return {
     get state(){return state},get version(){return version},get instance(){return instance},get token(){return token},
-    summary,select,pan,act,stop,
+    summary,select,pan,act,stop,finish,resetSharing,get gesture(){return gesture},
     resize(side,w,h){if(sizes[side]?.join()!==[w,h].join()){sizes[side]=[w,h];version++;if(state.playing)guideVersion=version}},
-    zoom(f){stop();state.scale=Math.min(500,Math.max(2,Math.round(state.scale*f)))},
-    begin(side){stop();state.focus=side;state.views[side].here='none';return version},
+    zoom(f){if(gesture)gesture.changed=true;interrupt();record('zoom');state.scale=Math.min(500,Math.max(2,Math.round(state.scale*f)))},
+    begin(side){
+      if(gesture)return null
+      interrupt();record('press')
+      state.focus=side;state.views[side].here='none'
+      return gesture={side,kind:'press'}
+    },
     advance(owner){
       if(!state.playing||owner!==token)return false
       const side=state.focus,v=state.views[side],next=nextStop(points.get(v.id))
-      if(!next){stop();return false}
+      if(!next){interrupt();record('complete','auto');return false}
       v.previous=v.id;v.id=next.id;v.center=next.xy;version++
       state.playing=!!nextStop(points.get(v.id))
+      record(state.playing?'advance':'complete','auto')
       return true
+    },
+    rejection(cmd){
+      return gesture&&cmd.instance===instance&&cmd.version===version?'busy':'stale'
     },
     stage(cmd){
       const sameGuide=cmd.op==='stop'&&state.playing&&Number.isSafeInteger(cmd.version)&&
         cmd.version>=guideVersion&&cmd.version<version
       if(cmd.op!=='read'&&(cmd.instance!==instance||(cmd.version!==version&&!sameGuide)))return null
       const before=structuredClone(state),original=instance,oldOrigin=origin
-      if(!act(cmd))return null
+      const manual=lastManual,action=lastAction
+      if(!act(cmd,'model'))return null
       const owner=token
       return {owner,revert(){
-        if(owner!==token||cmd.op==='read')return false
-        state=before;origin=oldOrigin;instance=original;stop();return true
+        if(owner!==token||['read','fold','end'].includes(cmd.op))return false
+        state=before;origin=oldOrigin;instance=original;interrupt()
+        lastManual=manual;lastAction=action;return true
       }}
     }
   }

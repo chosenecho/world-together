@@ -82,7 +82,8 @@ async function harness(){
     const {command}=await send('dispatch',{ticket})
     const stage=command.op==='open'?null:m.stage(command)
     const result=command.op==='open'?{ok:true,opened:true}:stage?
-      {ok:true,...m.summary(),instance:m.instance,version:m.version,grant:1}:{ok:false,reason:'stale'}
+      {ok:true,...m.summary(),instance:m.instance,version:m.version,grant:1}:{ok:false,reason:m.rejection(command)}
+    if(stage&&['fold','end'].includes(command.op))Object.assign(result,{instance:command.instance,revoked:2})
     await send('answer',{ticket,result})
     return pending
   }
@@ -178,4 +179,151 @@ test('W03 Skunk route labels follow the current river through both confluences',
   const names=routes.get('skunk').map(q=>riverName(points.get(q.id)))
   assert.deepEqual([...new Set(names)],['Skunk Cabbage Creek','Prairie Creek','Redwood Creek'])
   assert.equal(names.at(-1),'Redwood Creek')
+})
+
+test('W02 live gesture survives fresh views, resize and stop until release',async()=>{
+  const {run,m,share}=await harness()
+  await share()
+  const handle=m.begin('B')
+  const held=await run({op:'read'})
+  assert.equal(held.gesture,'press')
+  assert.equal(held.lastManual.version,held.version)
+  m.resize('B',500,300)
+  m.pan('B',24,0,handle)
+  for(const op of ['point','home','guide','fold','end']){
+    const read=await run({op:'read'})
+    assert.equal(read.gesture,'drag')
+    assert.deepEqual(read.lastManual,{source:'user',action:'drag',version:read.version})
+    assert.equal((await run({op,view:read.view,...(op==='point'?{id:'skunk',side:'A'}:{})})).error,'busy')
+    assert.equal(m.gesture,handle)
+  }
+  const stop=await run({op:'stop',view:(await run({op:'read'})).view})
+  assert.equal(stop.lastAction.source,'model')
+  assert.equal(stop.gesture,'drag')
+  m.pan('B',15,0,handle)
+  const drag=await run({op:'read'})
+  assert.equal(drag.selectionOffsetPx[0],-39)
+  assert(m.finish(handle))
+  assert.equal((await run({op:'home',view:drag.view})).error,'stale')
+  const after=await run({op:'read'})
+  assert.equal(after.gesture,null)
+  assert(after.version>drag.version)
+  const moved=await run({op:'point',view:after.view,id:'skunk'})
+  assert.equal(moved.id,'skunk')
+  assert.deepEqual(moved.lastManual,drag.lastManual)
+  assert.equal(moved.lastAction.source,'model')
+})
+test('W02 user stop before first tick differs from automatic completion and model stop',async()=>{
+  const {run,m,share}=await harness()
+  await share()
+  const read=()=>run({op:'read'})
+  const guide=async()=>run({op:'guide',view:(await read()).view})
+  assert((await guide()).playing)
+  const old=m.token
+  m.stop()
+  const stopped=await read()
+  assert.deepEqual(stopped.lastManual,{action:'stop',source:'user',version:stopped.version})
+  assert.deepEqual(stopped.lastAction,stopped.lastManual)
+  const resumed=await guide()
+  assert(!m.advance(old))
+  const model=await run({op:'stop',view:resumed.view})
+  assert.deepEqual(model.lastAction,{action:'stop',source:'model',version:model.version})
+  assert.deepEqual(model.lastManual,stopped.lastManual)
+  assert((await guide()).playing)
+  for(let n=0;n<10&&m.state.playing;n++)assert(m.advance(m.token))
+  const done=await read()
+  assert.deepEqual(done.lastAction,{action:'complete',source:'auto',version:done.version})
+  assert.deepEqual(done.lastManual,stopped.lastManual)
+  const tx=m.stage({op:'home',version:m.version,instance:m.instance})
+  assert(tx.revert())
+  assert.deepEqual((await read()).lastAction,done.lastAction)
+  m.resetSharing()
+  assert.equal((await read()).lastManual,null)
+  m.zoom(2);m.act({op:'end'})
+  assert.equal(m.summary().lastManual,null)
+  assert.equal(m.summary().lastAction,null)
+})
+test('W02 channel rejects unbounded or misattributed manual facts',async()=>{
+  const {m,share,send,execute}=await harness()
+  await share()
+  const lastManual={source:'user',action:'stop',version:m.version}
+  for(const lastAction of [null,{...lastManual,action:'drag'},...[m.version,m.version-1].map(version=>({source:'auto',action:'complete',version}))]){
+    const pending=execute({op:'read'})
+    const {ticket}=await send('poll')
+    await send('take',{ticket});await send('dispatch',{ticket})
+    await send('answer',{ticket,result:{ok:true,grant:1,instance:m.instance,version:m.version,...m.summary(),lastManual,lastAction}})
+    assert.equal((await pending).error,'unknown')
+  }
+  for(const bad of [{source:'user',action:'stop',version:1,id:'P109'},{source:'auto',action:'complete',version:1},{source:'user',action:'stop',version:99}]){
+    const pending=execute({op:'read'})
+    const {ticket}=await send('poll')
+    await send('take',{ticket});await send('dispatch',{ticket})
+    await send('answer',{ticket,result:{ok:true,grant:1,instance:m.instance,version:m.version,...m.summary(),lastManual:bad}})
+    assert.equal((await pending).error,'unknown')
+  }
+})
+
+test('W02 concurrent manual controls keep the pointer and discard the old click',async()=>{
+  const {run,m,share}=await harness()
+  await share()
+  for(const change of [()=>m.pan('A',35,0),()=>m.select('B','P015'),()=>m.zoom(1.5),()=>m.act({op:'home'})]){
+    const handle=m.begin('A')
+    change()
+    const held=await run({op:'read'})
+    assert.equal(held.gesture,'press')
+    assert.equal(m.gesture,handle)
+    assert(!m.act({op:'guide'}))
+    assert.equal((await run({op:'end',view:held.view})).error,'busy')
+    const id=m.summary('A').id
+    assert(m.finish(handle,'skunk'))
+    assert.equal(m.summary('A').id,id)
+    const next=m.begin('B')
+    assert(!m.finish(handle))
+    assert.equal(m.gesture,next)
+    assert(m.finish(next))
+  }
+})
+test('W06 terminal receipts tolerate either revoke order and cannot replace a new grant',async()=>{
+  for(const op of ['fold','end'])for(const order of ['permission','answer','newGrant','expired','missing','wrong']){
+    const {send,execute,run,share,m,channel}=await harness()
+    await share()
+    const {view}=await run({op:'read'})
+    const pending=execute({op,view})
+    const {ticket}=await send('poll')
+    await send('take',{ticket})
+    const {command}=await send('dispatch',{ticket})
+    if(order==='missing'||order==='wrong'){
+      const result={ok:true,grant:1,instance:command.instance,version:m.version+1}
+      if(order==='wrong')result.revoked=3
+      await send('answer',{ticket,result})
+      assert.equal((await pending).error,'unknown')
+      continue
+    }
+    const tx=m.stage(command)
+    assert(tx)
+    assert(!tx.revert())
+    const revoke=()=>send('permission',{ticket,grant:2,shared:false})
+    const answer=()=>send('answer',{ticket,result:{ok:true,grant:1,revoked:2,instance:command.instance,version:m.version}})
+    if(order==='expired'){
+      channel.clock=()=>Date.now()+600
+      assert(!(await answer()).confirmed)
+      assert.equal((await pending).error,'unknown')
+      assert.equal((await execute({op:'read'})).error,'private')
+      continue
+    }
+    if(order!=='answer')assert((await revoke()).ok)
+    if(order==='newGrant'){
+      assert((await send('permission',{grant:3,shared:true})).ok)
+      assert(!(await answer()).confirmed)
+      assert.equal((await pending).error,'stale')
+    }else{
+      assert((await answer()).confirmed)
+      assert.deepEqual(await pending,{ok:true,action:op})
+      assert.equal((await execute({op:'read'})).error,'private')
+      assert((await send('permission',{grant:3,shared:true})).ok)
+    }
+    assert(!(await revoke()).ok)
+    assert(channel.sessions.get('s').shared)
+    assert.equal((await execute({op:'home',view})).error,'stale')
+  }
 })

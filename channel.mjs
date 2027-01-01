@@ -9,11 +9,23 @@ const obj=x=>!!x&&typeof x==='object'&&!Array.isArray(x)
 const only=(data,allowed)=>obj(data)&&Object.keys(data).every(k=>allowed.includes(k))
 const num=n=>Number.isSafeInteger(n)&&n>=0
 const schema={open:['op'],read:['op'],point:['op','view','id','side'],guide:['op','view'],stop:['op','view'],fold:['op','view'],home:['op','view'],end:['op','view']}
+const actions={
+  user:['press','drag','point','pan','zoom','home','stop','guide'],
+  model:['point','guide','home','stop'],
+  auto:['advance','complete']
+}
+function fact(value,version,manual=false){
+  if(!only(value,['action','source','version']))return null
+  const {source,action,version:at}=value
+  if(typeof source!=='string'||!Object.hasOwn(actions,source)||!actions[source].includes(action)||
+    !num(at)||at>version||manual&&(source!=='user'||action==='guide'))return null
+  return {source,action,version:at}
+}
 function project(req,r){
   if(req.op==='open')return r.opened===true?{ok:true,opened:true}:null
   if(req.grant!==r.grant||!ref(r.instance)||!num(r.version))return null
   if(req.op!=='read'&&(req.instance!==r.instance||r.version<=req.version))return null
-  if(req.op==='fold'||req.op==='end')return {ok:true,action:req.op}
+  if(req.op==='fold'||req.op==='end')return num(r.revoked)&&r.revoked===req.grant+1?{ok:true,action:req.op}:null
   const {side,id,previous,here,scale,playing,width,height,x,y,visible,hasRiver}=r
   if(!['A','B'].includes(side)||!points.has(id)||!(previous===null||points.has(previous))||
     !['point','center','none'].includes(here)||!num(scale)||scale<2||scale>500||
@@ -22,7 +34,15 @@ function project(req,r){
   if(req.op==='point'&&(id!==req.id||side!==req.side||playing||here!=='point'))return null
   if(req.op==='guide'&&!playing||req.op==='stop'&&playing)return null
   const p=points.get(id),list=routes.get(p.key)
-  return {ok:true,side,id,previous,here,metersPerPixel:scale,playing,width,height,
+  const {gesture,version}=r
+  const lastManual=fact(r.lastManual,version,true),lastAction=fact(r.lastAction,version)
+  if(![null,'press','drag'].includes(gesture)||gesture&&playing||
+    r.lastManual!==null&&!lastManual||r.lastAction!==null&&!lastAction)return null
+  if(lastManual&&(!lastAction||lastManual.version>lastAction.version))return null
+  if(lastAction?.source==='user'&&lastAction.action!=='guide'){
+    if(lastManual?.version!==lastAction.version||lastManual.action!==lastAction.action)return null
+  }else if(lastManual&&lastManual.version===lastAction.version)return null
+  return {ok:true,version,gesture,lastManual,lastAction,side,id,previous,here,metersPerPixel:scale,playing,width,height,
     selectionOffsetPx:[x,y],visible,hasRiver,selectionEvidence:{
       route:p.key,segment:p.segment,upstream:list[p.i-1]?.id??null,downstream:list[p.i+1]?.id??null,
       source:p.key==='colorado'?'Natural Earth 10m Colorado 163River part 2 / NPS':'USGS NHDPlus HR orick-2026-12-31',
@@ -62,13 +82,22 @@ export class AtlasChannel {
     b.last=this.clock()
     if(Object.hasOwn(dictionaries,msg.lang))b.lang=msg.lang
     if(kind==='leave'){this.remove(session,b);return {closed:true}}
-    if(kind==='permission'){
-      if(!num(msg.grant)||msg.grant<=b.grant||typeof msg.shared!=='boolean')return {ok:false}
-      b.current=null
-      b.grant=msg.grant
-      b.shared=msg.shared
-      b.job?.finish(again())
-      return {ok:true}
+    // A terminal answer repeats the revoke so either delivery order closes access.
+    const rGrant=msg.result?.grant
+    const revoke=kind==='answer'&&num(rGrant)&&msg.result.revoked===rGrant+1
+    if(kind==='permission'||revoke){
+      const grant=revoke?msg.result.revoked:msg.grant,shared=revoke?false:msg.shared
+      if(!num(grant)||typeof shared!=='boolean')return {ok:false}
+      if(grant>b.grant){
+        const pending=b.job
+        const closing=!shared&&pending?.state==='sent'&&pending.ticket===ticket&&
+          ['fold','end'].includes(pending.command.op)&&grant===pending.command.grant+1
+        b.current=null
+        b.grant=grant
+        b.shared=shared
+        if(!closing)pending?.finish(again())
+        if(kind==='permission')return {ok:true}
+      }else if(kind==='permission')return {ok:false}
     }
     if(kind==='poll'){
       if(b.wait)return {closed:true}
@@ -102,7 +131,7 @@ export class AtlasChannel {
     if(this.clock()>=j.until){j.finish(unknown());return {ok:false}}
     const r=msg.result
     if(r?.ok!==true){
-      j.finish(r?.reason==='private'?err('private'):r?.reason==='stale'?again():unknown())
+      j.finish(r?.reason==='busy'?err('busy'):r?.reason==='private'?err('private'):r?.reason==='stale'?again():unknown())
       return {ok:true}
     }
     const summary=project(j.command,r)

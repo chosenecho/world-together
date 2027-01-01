@@ -76,7 +76,12 @@
       "W06 home restores the first Skunk guide snapshot until end",
       "L2 stop survives automatic steps but rejects an earlier guide",
       "W02 river segment midpoint snaps to a sample and misses stay empty",
-      "W03 Skunk route labels follow the current river through both confluences"
+      "W03 Skunk route labels follow the current river through both confluences",
+      "W02 live gesture survives fresh views, resize and stop until release",
+      "W02 user stop before first tick differs from automatic completion and model stop",
+      "W02 channel rejects unbounded or misattributed manual facts",
+      "W02 concurrent manual controls keep the pointer and discard the old click",
+      "W06 terminal receipts tolerate either revoke order and cannot replace a new grant"
     ]
   }
 }

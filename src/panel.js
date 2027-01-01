@@ -93,6 +93,7 @@ export function mountPanel(host,controller){
   root.innerHTML='<style>'+style+'</style><main><header><label><input type="checkbox"><b data-k="share"></b></label><small data-k="privacy"></small></header><nav></nav><output role="status"></output><article></article><small data-k="move"></small><footer></footer></main>'
   const el=q=>root.querySelector(q),share=el('input'),status=el('output')
   const figures={}
+  let disposed=false
   function button(parent,key,fn){
     const b=document.createElement('button')
     if(key==='+'||key==='−')b.textContent=key
@@ -128,27 +129,32 @@ export function mountPanel(host,controller){
     }
     let drag
     canvas.onpointerdown=e=>{
-      if(e.button!==0)return
+      if(disposed||e.button!==0||map.gesture||!controller.visible())return
       canvas.setPointerCapture(e.pointerId)
-      drag={id:e.pointerId,x:e.clientX,y:e.clientY,version:map.begin(side)}
+      drag={id:e.pointerId,x:e.clientX,y:e.clientY,handle:map.begin(side)}
       render()
     }
-    const valid=e=>drag&&e.pointerId===drag.id&&drag.version===map.version
+    const valid=e=>drag&&e.pointerId===drag.id&&drag.handle===map.gesture
     canvas.onpointermove=e=>{
       if(!valid(e))return
       const dx=drag.x-e.clientX,dy=drag.y-e.clientY
       if(!drag.moved&&Math.hypot(dx,dy)<4)return
-      map.pan(side,dx,dy)
-      Object.assign(drag,{x:e.clientX,y:e.clientY,moved:true,version:map.version});render()
+      map.pan(side,dx,dy,drag.handle)
+      Object.assign(drag,{x:e.clientX,y:e.clientY,moved:true});render()
     }
-    canvas.onpointercancel=()=>{drag=null}
-    canvas.onpointerup=e=>{
-      if(!valid(e)||drag.moved){drag=null;return}
+    figures[side].cancel=()=>{
+      if(drag)map.finish(drag.handle)
       drag=null
-      const rect=canvas.getBoundingClientRect(),v=view()
-      const id=hitRiver(v,map.state.scale,e.clientX-rect.left-rect.width/2,e.clientY-rect.top-rect.height/2)
-      if(id)map.select(side,id)
-      render()
+    }
+    canvas.onpointercancel=canvas.onlostpointercapture=e=>{
+      if(valid(e)){figures[side].cancel();render()}
+    }
+    canvas.onpointerup=e=>{
+      if(!valid(e))return
+      const rect=canvas.getBoundingClientRect()
+      const id=!drag.moved&&hitRiver(view(),map.state.scale,e.clientX-rect.left-rect.width/2,e.clientY-rect.top-rect.height/2)
+      map.finish(drag.handle,id)
+      drag=null;render()
     }
   }
   function name(id){
@@ -161,7 +167,7 @@ export function mountPanel(host,controller){
     share.checked=controller.shared;share.disabled=!controller.online
     status.textContent=controller.error?t(controller.error):''
     const {views,focus,playing}=map.state,active=views[focus]
-    guide.disabled=playing||active.here!=='point'||!nextStop(points.get(active.id))
+    guide.disabled=!!map.gesture||playing||active.here!=='point'||!nextStop(points.get(active.id))
     stop.disabled=!playing
     for(const [side,{f,select,canvas,prev,current}] of Object.entries(figures)){
       const v=views[side],p=points.get(v.id),list=routes.get(p.key)
@@ -182,5 +188,6 @@ export function mountPanel(host,controller){
   const observer=new ResizeObserver(render)
   for(const {canvas} of Object.values(figures))observer.observe(canvas)
   render()
-  return {render,dispose(){observer.disconnect();root.replaceChildren()}}
+  function cancel(){for(const f of Object.values(figures))f.cancel()}
+  return {render,cancel,dispose(){disposed=true;cancel();observer.disconnect();root.replaceChildren()}}
 }
